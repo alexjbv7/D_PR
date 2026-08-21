@@ -124,6 +124,41 @@ class TestTradingEnvironment:
             if terminated:
                 break
 
+    def test_mtm_drawdown_tracks_open_position(self) -> None:
+        """MTM drawdown must reflect open position MTM, not only realized closes."""
+        data = _make_synthetic_data(n_bars=100, seed=99)
+        # Force a falling market so an open long produces negative MTM equity.
+        data["close"] = np.linspace(100.0, 80.0, len(data))
+        config = EnvironmentConfig(episode_length=20, reward_mode="mtm")
+        env = TradingEnvironment(data, config=config, seed=0)
+        env.reset(seed=0)
+        # Enter long
+        env.step(ACTION_BUY)
+        assert env._position == 1
+        # Hold while price falls → equity_mtm must drop below peak
+        for _ in range(5):
+            env.step(ACTION_HOLD)
+        assert env._equity_mtm < env._peak_equity_mtm, (
+            "equity_mtm should track the open long's mark-to-market loss"
+        )
+        assert env._equity_mtm < 1.0
+
+    def test_daily_pnl_slot_is_zero_for_parity(self, env: TradingEnvironment) -> None:
+        """obs daily_pnl slot must be 0.0 (train/serve parity with agent)."""
+        obs, _ = env.reset(seed=7)
+        # Portfolio block starts at index 22 (15 market + 7 regime)
+        # daily_pnl is the 4th portfolio slot → index 25
+        assert obs[25] == 0.0
+        env.step(ACTION_BUY)
+        obs, _, _, _, _ = env.step(ACTION_HOLD)
+        assert obs[25] == 0.0
+
+    def test_info_exposes_equity_mtm(self, env: TradingEnvironment) -> None:
+        env.reset(seed=8)
+        _, _, _, _, info = env.step(ACTION_HOLD)
+        assert "equity_mtm" in info
+        assert info["equity_mtm"] == pytest.approx(1.0)
+
 
 class TestComputeReward:
     def test_pure_function_finite(self) -> None:
