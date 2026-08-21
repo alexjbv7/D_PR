@@ -91,3 +91,18 @@ def test_gmm_fitted_on_train_slice_only(patched_fetch, monkeypatch):
 def test_invalid_train_frac_raises(patched_fetch):
     with pytest.raises(ValueError):
         drl_dataset.build_drl_dataset("TEST", "2020-01-01", "2021-06-01", train_frac=1.5)
+
+
+def test_rsi_and_macd_not_clip_saturated(patched_fetch):
+    """RSI/MACD must survive the env clip [-3, 3] (not stuck at the rail)."""
+    out = drl_dataset.build_drl_dataset("TEST", "2020-01-01", "2021-06-01")
+    rsi = out["rsi_14"].to_numpy()
+    macd_s = out["macd_signal"].to_numpy()
+    assert np.all(np.isfinite(rsi))
+    assert np.all(np.isfinite(macd_s))
+    # After normalization, values should live well inside the clip rails.
+    assert float(np.mean(np.abs(rsi) >= 2.99)) < 0.05, "RSI saturated at clip rail"
+    assert float(np.mean(np.abs(macd_s) >= 2.99)) < 0.05, "MACD saturated at clip rail"
+    # RSI mapped from [0, 100] → [-1, 1]
+    assert float(rsi.min()) >= -1.05
+    assert float(rsi.max()) <= 1.05
