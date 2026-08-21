@@ -17,8 +17,10 @@ Design decisions
   improving stability in early training when Q-estimates are poor.
 - Epsilon decay is multiplicative per episode (not per step) to keep exploration
   proportional to episode count, independent of episode length.
-- No per-step gradient updates during episode collection — batch updates only
-  (avoids correlation between consecutive samples).
+- Gradient updates interleave with collection once the replay buffer reaches
+  ``min_buffer`` (one ``train_step`` per env step). Correlation between
+  consecutive samples is mitigated by random minibatch sampling from the
+  replay buffer, not by deferred batch-only updates.
 - train() saves a checkpoint dict (not just state_dict) so run metadata is preserved.
 
 References
