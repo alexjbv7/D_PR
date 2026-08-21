@@ -26,16 +26,19 @@ en vivo hasta pasar el gate y shadow trading.
 
 ---
 
-## 2. ESTADO ACTUAL (2026-07-17)
+## 2. ESTADO ACTUAL (2026-08-21)
 
 - **Peldaño:** DQN (escalera Q-table → DQN → PPO → SAC). PPO/SAC **no promocionan** sin gate (Y-001).
 - **Infraestructura:** ✅ loader datos reales, ✅ env, ✅ entrenamiento, ✅ gate DSR
   walk-forward, ✅ reward MTM (ADR-041), ✅ guards Kelly calibrado (Y-003/Y-004),
-  ✅ calibrador OOS en serve/train (A-003), ✅ `vol_target` del reward vivo (Y-002).
-- **Último resultado serio (pre-ajustes de hoy):** DSR ~0.85 pero **FAIL** vs B&H
+  ✅ calibrador OOS en serve/train (A-003), ✅ `vol_target` del reward vivo (Y-002),
+  ✅ RSI/MACD normalizados anti-clip, ✅ equity_mtm para DD en modo MTM, ✅
+  `daily_pnl` obs train=serve (0.0).
+- **Último resultado serio (pre-ajustes 2026-07-17):** DSR ~0.85 pero **FAIL** vs B&H
   (3 gates: SPY/BTC). Hipótesis direccional **formalmente muerta** (A-001).
-- **Bloqueo / pendiente inmediato:** 🔴 **reentrenar DQN + re-gate** tras Y-002
-  (reward cambió) y A-003 (p_win serve cambió). No promocionar checkpoints viejos.
+- **Bloqueo / pendiente inmediato:** 🔴 **No re-gatear direccional SPY/BTC.**
+  Gastar compute en stat-arb / market-neutral (`evaluate_zero_gate`, ADR-043).
+  Checkpoints viejos siguen inválidos post Y-002/A-003 + fixes 2026-08-21.
 - **Docs de auditoría:** `docs/TRIAJE_FASE1_AUDITORIAS.md`, `docs/FIXLOG_FASE2.md`,
   `docs/adr/044-promotion-gate-criteria.md`, `docs/governance/*`.
 
@@ -53,6 +56,7 @@ en vivo hasta pasar el gate y shadow trading.
 | 2026-06-10 | **Primer run serio** SPY: DQN DSR=0.85, no bate buy-and-hold. |
 | 2026-06-10 | **ADR-041**: reward mark-to-market (alinea train/eval). Implementado, 28 tests (commit `4447e07`). |
 | **2026-07-17** | **Triaje + Fase 1B + Fase 2 (fixes)** — ver §3.1 con horas. |
+| **2026-08-21** | **Fix DL obs/MTM parity** (rama `fix/dl-obs-mtm-parity`): RSI/MACD normalizados anti-clip; equity_mtm para drawdown en modo MTM; `daily_pnl` obs=0 train=serve; docstring trainer alineado. **No re-gate direccional SPY.** |
 
 ### 3.1 Ajustes 2026-07-17 (horas locales UTC−05:00)
 
@@ -129,6 +133,9 @@ re-gate**; no reutilizar métricas de runs anteriores como evidencia de edge.
 | **p_win sin calibrar en Kelly (Y-003/4)** | Platform podía dimensionar con softmax crudo. | Guard R-02: calibración OOS obligatoria antes de Kelly. |
 | **PPO/SAC edge=True (Y-001)** | Entrenar sin gate se reportaba como éxito promocionable. | Sin juez OOS → exit 2 (no promover). |
 | **Docs que se auto-elogian (X-004)** | Auditoría y diagnóstico compartían narrativa del fix ADR-041. | Código + tests independientes; no confiar solo en prosa. |
+| **RSI/MACD muertos por clip (2026-08-21)** | RSI 0–100 y MACD en $ se saturaban en ±3 del obs. | Normalizar features al contrato del clip *antes* de ensamblar el estado. |
+| **DD MTM ciego a posición abierta** | equity solo actualizaba en closes realizados. | equity_mtm por barra cuando reward_mode=mtm. |
+| **daily_pnl train≠serve** | Env metía PnL de episodio; agent mandaba 0. | Slot a 0.0 en ambos hasta que PortfolioState lo exponga. |
 
 ---
 
@@ -148,12 +155,13 @@ re-gate**; no reutilizar métricas de runs anteriores como evidencia de edge.
 
 ## 7. PRÓXIMOS PASOS
 
-1. **[INMEDIATO / 🔴]** Reentrenar DQN y re-correr gate SPY (y/o BTC) **después de
-   Y-002 + A-003**. Criterio = ADR-044 (3 condiciones). Checkpoints viejos no valen.
-2. **[HIPÓTESIS]** No insistir en direccional-diario índices: pivote market-neutral /
-   stat-arb (ADR-043) u otra tesis falsable.
-3. **[SI HACE FALTA]** Optuna sobre pesos del reward solo **tras** un re-gate limpio.
-4. **[DESPUÉS]** PPO/SAC solo cuando exista gate DSR para esos algos (hoy exit 2).
+1. **[HECHO 2026-08-21]** Fixes de observación/MTM (RSI/MACD, equity_mtm, daily_pnl parity).
+2. **[INMEDIATO / 🔴]** **No** re-gatear direccional SPY/BTC. Hipótesis muerta (A-001).
+3. **[HIPÓTESIS]** Pivote market-neutral / stat-arb (ADR-043, `evaluate_zero_gate`,
+   `research/alpha/statarb/`). Gate limpio sobre la *nueva* tesis.
+4. **[SI HACE FALTA]** Optuna sobre pesos del reward solo **tras** un gate limpio de
+   la nueva hipótesis.
+5. **[DESPUÉS]** PPO/SAC solo cuando exista gate DSR para esos algos (hoy exit 2).
 
 ---
 
