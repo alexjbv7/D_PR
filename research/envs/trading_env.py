@@ -5,12 +5,12 @@ State vector layout (42 dims): market (15) | regime (7) | portfolio (5) | reserv
 
 Reward modes (ADR-041)
 ----------------------
-``"mtm"`` (default): per-bar mark-to-market reward aligned with the gate's
+``\"mtm\"`` (default): per-bar mark-to-market reward aligned with the gate's
 return definition (``models.drl.dsr_gate.positions_to_returns``, ADR-040 §3.3).
 With ``w_ret = w_cost = 1`` and the penalty terms untriggered, the per-step
 reward equals ``positions_to_returns`` bit-for-bit over the same path.
 
-``"realized"``: legacy ADR-037 reward (realized P&L only, cost scaled by
+``\"realized\"``: legacy ADR-037 reward (realized P&L only, cost scaled by
 price, idle penalty on holding). Preserved unchanged for A/B shadow runs.
 """
 
@@ -368,6 +368,8 @@ class TradingEnvironment(gym.Env):
         self._entry_price: float = 0.0
         self._equity: float = 1.0
         self._peak_equity: float = 1.0
+        self._equity_mtm: float = 1.0
+        self._peak_equity_mtm: float = 1.0
         self._holding_bars: int = 0
         self._flat_bars: int = 0
         self._daily_pnl: float = 0.0
@@ -408,6 +410,8 @@ class TradingEnvironment(gym.Env):
         self._entry_price = 0.0
         self._equity = 1.0
         self._peak_equity = 1.0
+        self._equity_mtm = 1.0
+        self._peak_equity_mtm = 1.0
         self._holding_bars = 0
         self._flat_bars = 0
         self._daily_pnl = 0.0
@@ -450,9 +454,23 @@ class TradingEnvironment(gym.Env):
         self._equity += pnl_realized
         self._daily_pnl += pnl_realized
         self._peak_equity = max(self._peak_equity, self._equity)
+
+        # MTM equity tracks open-position mark-to-market (ADR-041 parity with gate).
+        fee_frac = (self.config.fee_bps / 10_000.0) * abs(delta_position)
+        self._equity_mtm += float(old_position) * price_return - fee_frac
+        self._peak_equity_mtm = max(self._peak_equity_mtm, self._equity_mtm)
+
+        # Drawdown source depends on reward mode:
+        # mtm → equity_mtm; realized → equity (realized closes only).
+        if self.config.reward_mode == "mtm":
+            peak = self._peak_equity_mtm
+            equity_for_dd = self._equity_mtm
+        else:
+            peak = self._peak_equity
+            equity_for_dd = self._equity
         drawdown = 0.0
-        if self._peak_equity > 0.0:
-            drawdown = max(0.0, (self._peak_equity - self._equity) / self._peak_equity)
+        if peak > 0.0:
+            drawdown = max(0.0, (peak - equity_for_dd) / peak)
 
         vol_realized = float(row.get("vol_realized_20", 0.0))
         # Y-002: fixed (or configured) target — never equal to realized-of-same-bar
@@ -540,6 +558,7 @@ class TradingEnvironment(gym.Env):
         obs = self._build_observation()
         info: dict[str, Any] = {
             "equity": self._equity,
+            "equity_mtm": self._equity_mtm,
             "position": self._position,
             "pnl_realized": pnl_realized,
         }
@@ -585,7 +604,10 @@ class TradingEnvironment(gym.Env):
             unrealized_pnl_pct=unrealized,
             holding_bars=self._holding_bars,
             max_holding_bars=max(1, self.config.episode_length),
-            daily_pnl_pct=self._daily_pnl / max(self._equity, 1e-8),
+            # Train/serve parity: PortfolioState has no day-PnL field, so the agent
+            # always sends 0.0. Feeding episode-cumulative realized PnL only in
+            # training was a silent train≠serve mismatch on obs[25].
+            daily_pnl_pct=0.0,
         )
 
     def render(self) -> None:
